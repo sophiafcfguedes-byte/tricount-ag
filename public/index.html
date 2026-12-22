@@ -124,10 +124,9 @@ function render(){
 }
 function telaInicio(){
   const ord=(a,b)=>(b.mes||'0').localeCompare(a.mes||'0')||b.criado-a.criado;const ativos=S.grupos.filter(g=>!g.arquivado).sort(ord),arq=S.grupos.filter(g=>g.arquivado).sort(ord);
-  const geral=frase(saldo(S.despesas));
+  
   const linha=g=>{const l=despesasDe(g.id),f=frase(saldo(l));return `<div class="item" onclick="abrir('${g.id}')"><div class="g"><b>${esc(g.nome)}</b><span>${f.curto}</span></div><div class="v">${brl(gastoTotal(l))}<small>${l.length} despesa${l.length==1?'':'s'}</small></div></div>`};
   $('#app').innerHTML=`<div class="top"><div class="mono">T</div><div class="t"><small>Olá, ${esc(EU())}</small><h1>Tricount</h1></div><button class="icon-btn" onclick="ajustes()" aria-label="Ajustes">⚙︎</button></div>
-  <div class="hero"><div class="lbl">Saldo geral</div><div class="big">${geral.txt}</div></div>
   ${ativos.length?`<div class="list">${ativos.map(linha).join('')}</div>`:'<div class="empty">Nenhum grupo ainda.<br>Crie um, tipo “Casa” ou “Viagem LA”.</div>'}
   ${arq.length?`<div class="day">Arquivados</div><div class="list">${arq.map(linha).join('')}</div>`:''}
   <button class="fab" onclick="novoGrupo()"><i>+</i> Grupo</button>`;
