@@ -205,7 +205,7 @@ function formDespesa(id){
   ${d?'':`<div class="f"><label>Repetição</label><select id="fpar" style="width:100%;padding:13px 14px;border:1px solid var(--border);border-radius:12px;background:var(--card);font-size:16px">${S.grupos.find(g=>g.id===grupo)?.mes?'<option value="recorrente">Recorrente (todo mês)</option>':''}${Array.from({length:24},(_,i)=>`<option value="${i+1}" ${i?'':'selected'}>${i?`${i+1}x`:'À vista'}</option>`).join('')}</select><div class="hint" id="parHint" style="margin-top:6px"></div></div>`}
   <div class="f"><label>Data</label><input id="fdt" type="date" value="${d?.data||new Date().toISOString().slice(0,10)}"></div>
   <div class="err" id="ferr"></div>
-  <button class="btn full" onclick="salvarDespesa()">Salvar</button>
+  <button class="btn full" onclick="salvarDespesa(false)">Salvar</button>
   ${d?`<button class="btn del full" onclick="pedirExclusao(['${d.id}'])">Excluir</button>`:''}`);
   document.querySelectorAll('.din').forEach(el=>el.addEventListener('input',()=>{const c=el.value.replace(/\D/g,'').replace(/^0+/,'');el.value=c?mascara(+c/100):''}));
   pintarSeg();if(!d){setTimeout(()=>$('#fd').focus(),50);
@@ -220,7 +220,7 @@ function pintarSeg(){
 }
 const mascara=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const n=v=>Number(String(v||'').replace(/\./g,'').replace(',','.'))||0;
-async function salvarDespesa(){
+async function salvarDespesa(confirmado){
   const desc=$('#fd').value.trim(),valor=n($('#fv').value),data=$('#fdt').value;
   let corpo={grupo,desc,valor,pagou:F.pagou,data,parcelas:$('#fpar')?($('#fpar').value==='recorrente'?'recorrente':+$('#fpar').value):1};
   if(F.reemb){corpo.tipo='reembolso';corpo.partes={[S.pessoas.find(p=>p!==F.pagou)]:valor}}
@@ -228,6 +228,13 @@ async function salvarDespesa(){
   else{corpo.tipo='igual';corpo.entre=F.div==='igual'?S.pessoas:[F.div.slice(3)]}
   if(!desc)return $('#ferr').textContent='Coloque uma descrição';
   if(corpo.tipo==='valores'?!Object.values(corpo.partes).some(Boolean):!valor)return $('#ferr').textContent='Coloque o valor';
+  // aviso de despesa repetida: mesmo valor (até os centavos) no mesmo grupo
+  if(!F.id&&!confirmado&&!F.reemb){
+    const c=Math.round(valor*100),igual=despesasDe(grupo).find(d=>d.tipo!=='reembolso'&&Math.round(d.valor*100)===c);
+    if(igual){const o=document.createElement('div');o.className='ov';o.id='dup';o.style.alignItems='center';
+      o.innerHTML=`<div class="sheet" style="border-radius:20px;margin:20px;max-width:420px"><h2>Já tem uma parecida</h2><div class="hint">“${esc(igual.desc)}”, de ${brl(igual.valor)}, lançada ${fmtDia(igual.data)==='Hoje'?'hoje':'em '+fmtDia(igual.data)} por ${esc(S.pessoas[igual.autor??0])}. Quer adicionar mesmo assim?</div><div class="two"><button class="btn sec" id="dupNao">Cancelar</button><button class="btn" id="dupSim">Adicionar</button></div></div>`;
+      document.body.appendChild(o);$('#dupNao').onclick=()=>o.remove();$('#dupSim').onclick=()=>{o.remove();salvarDespesa(true)};return}
+  }
   try{S=await api(F.id?'despesas/'+F.id:'despesas',F.id?'PUT':'POST',corpo);fechar();render()}catch(e){$('#ferr').textContent=e.message}
 }
 async function acertar(){const f=frase(saldo(despesasDe(grupo)));
