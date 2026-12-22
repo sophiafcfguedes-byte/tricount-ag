@@ -22,6 +22,8 @@ const id = () => crypto.randomUUID().slice(0, 12);
 const EMPTY = { pessoas: ['Sophia', 'Victória'], grupos: [], despesas: [], parcelados: [] };
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const mesAtual = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 7); // horário de Brasília
+// meses antes deste ficam fechados: o mês anterior pode ser mexido até o dia 10
+const limiteEdicao = () => { const hoje = new Date(Date.now() - 3 * 3600e3), atual = hoje.toISOString().slice(0, 7); return hoje.getUTCDate() <= 10 ? somaMes(atual, -1) : atual; };
 const somaMes = (ym, k) => { const [y, m] = ym.split('-').map(Number), t = y * 12 + m - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 const difMes = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 // o valor digitado já é o valor de cada parcela (todo mês entra o mesmo valor)
@@ -140,12 +142,13 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       const eu = quemDoToken(cookie(req, 'tc'));
       if (eu === null) return send(res, 401, { erro: 'login' });
+      const fechado = gid => { const g = db.grupos.find(x => x.id === gid); return !!(g?.mes && g.mes < limiteEdicao()); }; // mês que já passou não muda mais
       const meu = d => (d.autor ?? 0) === eu; // despesas antigas, sem autor, são da pessoa 1
       const db = load();
       const [, coll, rid] = p.split('/').filter(Boolean);
-      const ok = () => { garantirMeses(db); save(db); send(res, 200, { ...db, eu }); };
+      const ok = () => { garantirMeses(db); save(db); send(res, 200, { ...db, eu, mesAtual: mesAtual(), limite: limiteEdicao() }); };
 
-      if (coll === 'state' && req.method === 'GET') { if (garantirMeses(db)) save(db); return send(res, 200, { ...db, eu }); }
+      if (coll === 'state' && req.method === 'GET') { if (garantirMeses(db)) save(db); return send(res, 200, { ...db, eu, mesAtual: mesAtual(), limite: limiteEdicao() }); }
 
       if (coll === 'pessoas' && req.method === 'PUT') {
         const b = await body(req);
@@ -159,18 +162,23 @@ const server = http.createServer(async (req, res) => {
       if (coll === 'grupos') {
         if (req.method === 'POST') { const b = await body(req); const nome = txt(b.nome, 40); if (!nome) return send(res, 400, { erro: 'Nome' }); db.grupos.push({ id: id(), nome, criado: Date.now() }); return ok(); }
         const g = db.grupos.find(x => x.id === rid); if (!g) return send(res, 404, { erro: 'Grupo não encontrado' });
-        if (req.method === 'PUT') { const b = await body(req); g.nome = txt(b.nome, 40) || g.nome; if ('arquivado' in b) g.arquivado = !!b.arquivado; return ok(); }
+        if (req.method === 'PUT') {
+          const b = await body(req);
+          if (fechado(g.id) && b.nome !== undefined && txt(b.nome, 40) !== g.nome) return send(res, 403, { erro: 'Esse mês já fechou' });
+          g.nome = txt(b.nome, 40) || g.nome; if ('arquivado' in b) g.arquivado = !!b.arquivado; return ok();
+        }
+        if (req.method === 'DELETE' && fechado(g.id)) return send(res, 403, { erro: 'Esse mês já fechou' });
         if (req.method === 'DELETE') { if (db.despesas.some(d => d.grupo === rid && !meu(d))) return send(res, 403, { erro: 'O grupo tem despesas da outra pessoa' }); db.grupos = db.grupos.filter(x => x.id !== rid); db.despesas = db.despesas.filter(d => d.grupo !== rid); return ok(); }
       }
 
       if (coll === 'despesas') {
         if (req.method === 'POST' && rid === 'excluir') { // exclusão em lote
-          const b = await body(req); const ids = new Set((Array.isArray(b.ids) ? b.ids : []).filter(x => db.despesas.some(d => d.id === x && meu(d))));
+          const b = await body(req); const ids = new Set((Array.isArray(b.ids) ? b.ids : []).filter(x => db.despesas.some(d => d.id === x && meu(d) && !fechado(d.grupo))));
           if (b.cancelarParcelas) { const compras = new Set(db.despesas.filter(d => ids.has(d.id) && d.compra).map(d => d.compra)); db.parcelados = db.parcelados.filter(p => !compras.has(p.id)); }
           db.despesas = db.despesas.filter(d => !ids.has(d.id)); return ok();
         }
         if (req.method === 'POST') {
-          const b = await body(req); const d = limparDespesa(b, db);
+          const b = await body(req); if (fechado(b.grupo)) return send(res, 403, { erro: 'Esse mês já fechou' }); const d = limparDespesa(b, db);
           if (!d.desc || !d.valor) return send(res, 400, { erro: 'Preencha descrição e valor' });
           const g0 = db.grupos.find(x => x.id === d.grupo);
           if (b.parcelas === 'recorrente' && g0?.mes) { // fixa: entra todo mês até ser cancelada
@@ -193,6 +201,7 @@ const server = http.createServer(async (req, res) => {
           return ok();
         }
         const i = db.despesas.findIndex(x => x.id === rid); if (i < 0) return send(res, 404, { erro: 'Despesa não encontrada' });
+        if (fechado(db.despesas[i].grupo)) return send(res, 403, { erro: 'Esse mês já fechou' });
         if (!meu(db.despesas[i])) return send(res, 403, { erro: 'Só quem lançou pode mudar essa despesa' });
         if (req.method === 'PUT') { const b = await body(req); const d = limparDespesa({ grupo: db.despesas[i].grupo, ...b }, db); db.despesas[i] = { ...db.despesas[i], ...d }; return ok(); }
         if (req.method === 'DELETE') { db.despesas.splice(i, 1); return ok(); } // (o app usa a exclusão em lote)
